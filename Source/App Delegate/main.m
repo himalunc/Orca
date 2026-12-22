@@ -3,7 +3,7 @@
 //  Orca
 //
 //  Created by Mark Howe on Tue Dec 03 2002.
-//  Copyright  © 2002 CENPA, University of Washington. All rights reserved.
+//  Copyright  ï¿½ 2002 CENPA, University of Washington. All rights reserved.
 //-----------------------------------------------------------
 //This program was prepared for the Regents of the University of 
 //Washington at the Center for Experimental Nuclear Physics and 
@@ -35,5 +35,15 @@ int main(int argc, const char *argv[])
                             //process handle SIGPIPE -n false -s false
                             //and select the option to automatically continue
 	[NetSocket ignoreBrokenPipes];
+    // Use no thousands separator inside ORCA, whatever the macOS region settings are.
+        // Without this, NSTextFields display 5000 as "5 000" and read it back as 5.
+        // Keys of AppleICUNumberSymbols: 0/10 = decimal separator, 1/17 = grouping separator.
+        @autoreleasepool {
+            NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+            NSMutableDictionary* argDomain = [[[defaults volatileDomainForName:NSArgumentDomain] mutableCopy] autorelease];
+            if(!argDomain) argDomain = [NSMutableDictionary dictionary];
+            [argDomain setObject:@{@"0":@".", @"1":@"", @"10":@".", @"17":@""} forKey:@"AppleICUNumberSymbols"];
+            [defaults setVolatileDomain:argDomain forName:NSArgumentDomain];
+        }
 	return  NSApplicationMain(argc, argv);
 }
