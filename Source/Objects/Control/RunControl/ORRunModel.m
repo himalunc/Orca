@@ -2168,8 +2168,8 @@ static NSString *ORRunModelRunControlConnection = @"Run Control Connector";
 	if(userInfo)NSLog(@"Got restart run request:     %@\n",userInfo);
 	else NSLog(@"Got restart run request (No reason given)\n");
 	[self setForceRestart:YES];
-    [self performSelector:@selector(stopRun)withObject:nil afterDelay:0];
-
+    //[self performSelector:@selector(stopRun)withObject:nil afterDelay:0];
+    [self stopRun];
 }
 
 - (void) forceHalt

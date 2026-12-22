@@ -183,6 +183,10 @@ static const int currentVersion = 1;           // Current version
                        object : nil];
     
     [notifyCenter addObserver : self
+                         selector : @selector(runAboutToStop:)
+                             name : ORRunAboutToStopNotification
+                           object : nil];
+    [notifyCenter addObserver : self
                      selector : @selector(closeOutLogFiles:)
                          name : ORFlushLogsNotification
                        object : nil];
@@ -417,7 +421,10 @@ static const int currentVersion = 1;           // Current version
 	
     [[NSNotificationCenter defaultCenter] postNotificationName:ORDataFileModelSizeLimitReachedActionChanged object:self];
 }
-
+- (void) runAboutToStop:(NSNotification*)aNote
+{
+    runStopping = YES;
+}
 
 - (ORSmartFolder *)dataFolder 
 {
@@ -530,47 +537,69 @@ static const int currentVersion = 1;           // Current version
     [[NSNotificationCenter defaultCenter] postNotificationName:ORDataSaveConfigurationChangedNotification object: self];
 }
 
-- (void) processData:(NSArray*)dataArray decoder:(ORDecoder*)aDecoder;
+- (void) processData:(NSArray*)dataArray decoder:(ORDecoder*)aDecoder
 {
-    if(filePointer && runMode == kNormalRun){
-		NSTimeInterval thisTime = [NSDate timeIntervalSinceReferenceDate];
-		if(fabs(lastFileCheckTime - thisTime) > fileCheckTimeInterval){
-			lastFileCheckTime = thisTime;
-			[self performSelectorOnMainThread:@selector(getDataFileSize) withObject:nil waitUntilDone:NO];
-		}
-        for(id dataItem in dataArray){
-            [dataBuffer appendData:dataItem];
+    @synchronized(self){
+        if(filePointer && runMode == kNormalRun){
+            uint64_t triggerBytes = (uint64_t)((double)maxFileSize * 1000000.0 * kSizeLimitTriggerFraction);
+            
+            //for(id dataItem in dataArray){
+            //    [dataBuffer appendData:dataItem];
+            //    bytesWritten += [dataItem length];
+            //}
+            for(NSData* dataItem in dataArray){
+                        NSUInteger len = [dataItem length];
+                        bytesWritten += len;
+                        if(len >= 256*1024){                       // large frame: write directly, no copy
+                            if([dataBuffer length]){ [filePointer writeData:dataBuffer]; [dataBuffer setLength:0]; }
+                            [filePointer writeData:dataItem];
+                        }
+                        else {
+                            [dataBuffer appendData:dataItem];      // small records: batch up to 1 MB
+                            if([dataBuffer length] > 1024*1024){ [filePointer writeData:dataBuffer]; [dataBuffer setLength:0]; }
+                        }
+                    }
+            // Exact byte count: no timer and no main-thread dependency
+            if(limitSize && bytesWritten >= triggerBytes){
+                [self requestRunChangeForSizeLimit];
+            }
+            
+            if(([dataBuffer length] > 15*1024) || ([NSDate timeIntervalSinceReferenceDate]-lastTime > 15)){
+                [filePointer writeData:dataBuffer];
+                [dataBuffer setLength:0];
+                lastTime = [NSDate timeIntervalSinceReferenceDate];
+            }
+            
+            // GUI size display only (no longer controls the limit)
+            NSTimeInterval thisTime = [NSDate timeIntervalSinceReferenceDate];
+            if(fabs(lastFileCheckTime - thisTime) > fileCheckTimeInterval){
+                lastFileCheckTime = thisTime;
+                [self performSelectorOnMainThread:@selector(getDataFileSize) withObject:nil waitUntilDone:NO];
+            }
         }
-        if(([dataBuffer length] > 15*1024) || ([NSDate timeIntervalSinceReferenceDate]-lastTime > 15)){
-            [filePointer writeData:dataBuffer];
-            [dataBuffer setLength:0];
-            lastTime = [NSDate timeIntervalSinceReferenceDate];
-        }
-		
-		if(fileLimitExceeded){
-            [[NSNotificationCenter defaultCenter] postNotificationName:ORDataFileLimitExceededNotification
-                                                                object:self
-                                                              userInfo:nil];
-			NSString* reason = [NSString stringWithFormat:@"File size exceeded %.1f MB",maxFileSize];
-			
-			if(sizeLimitReachedAction == kStopOnLimit){
-				[[NSNotificationCenter defaultCenter]
-				 postNotificationName:ORRequestRunHalt
-				 object:self
-				 userInfo:[NSDictionary dictionaryWithObjectsAndKeys:reason,@"Reason",nil]];
-				
-			}
-			else {
-				[[NSNotificationCenter defaultCenter] 
-				 postNotificationName:ORRequestRunRestart
-				 object:self
-				 userInfo:[NSDictionary dictionaryWithObjectsAndKeys:reason,@"Reason",nil]];
-			}
-				fileLimitExceeded = NO;
-		}
     }
 }
 
+- (void) requestRunChangeForSizeLimit
+{
+    if(runStopping) return;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    // Send once per run. Re-send only if run control ignored it (e.g. the run was
+    // still in eRunStarting) and we are still writing 10 s later.
+    if(limitRequestSent && (now - limitRequestTime) < 10) return;
+    limitRequestSent = YES;
+    limitRequestTime = now;
+
+    NSString* reason = [NSString stringWithFormat:@"File size reached %.0f%% of %.1f MB",
+                        kSizeLimitTriggerFraction*100, maxFileSize];
+    NSDictionary* info = [NSDictionary dictionaryWithObject:reason forKey:@"Reason"];
+    NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+
+    [nc postNotificationOnMainThreadWithName:ORDataFileLimitExceededNotification object:self userInfo:nil];
+    if(sizeLimitReachedAction == kStopOnLimit)
+         [nc postNotificationOnMainThreadWithName:ORRequestRunHalt    object:self userInfo:info];
+    else [nc postNotificationOnMainThreadWithName:ORRequestRunRestart object:self userInfo:info];
+}
 
 - (void) runTaskStarted:(NSDictionary*)userInfo
 {
@@ -583,7 +612,10 @@ static const int currentVersion = 1;           // Current version
     if(!dataBuffer)dataBuffer = [[NSMutableData dataWithCapacity:20*1024] retain];
     lastTime	 = [NSDate timeIntervalSinceReferenceDate];
     fileSegment = 1;
-	fileLimitExceeded = NO;
+	//fileLimitExceeded = NO;
+    bytesWritten     = 0;
+    limitRequestSent = NO;
+    runStopping = NO;
     if(processedRunStart) return;
     else {
         processedRunStart = YES;
@@ -666,17 +698,17 @@ static const int currentVersion = 1;           // Current version
 	
     if(filePointer && (runMode == kNormalRun)){
         [self getDataFileSize];
-        
-        //write out the last of the data if any
-        [filePointer writeData:dataBuffer];
-        
-        [filePointer closeFile];
-        [filePointer release];
-        filePointer = nil;
-  
-        [dataBuffer release];
-        dataBuffer = nil;
-
+        @synchronized(self){
+            //write out the last of the data if any
+            [filePointer writeData:dataBuffer];
+            
+            [filePointer closeFile];
+            [filePointer release];
+            filePointer = nil;
+            
+            [dataBuffer release];
+            dataBuffer = nil;
+        }
         NSString* tmpFileName = openFilePath;
         NSLog(@"Closing dataFile: %@\n",[tmpFileName stringByAbbreviatingWithTildeInPath]);
         [[NSNotificationCenter defaultCenter] postNotificationName:ORDataFileModelDataWrittenNotification
@@ -826,9 +858,9 @@ static const int currentVersion = 1;           // Current version
 {
     dataFileSize = aNumber;
     
-	if(limitSize && (dataFileSize >= maxFileSize*1000000)){
-		fileLimitExceeded = YES;
-	}
+	//if(limitSize && (dataFileSize >= maxFileSize*1000000)){
+	//	fileLimitExceeded = YES;
+	//}
 	
     [[NSNotificationCenter defaultCenter]
 		postNotificationName:ORDataFileSizeChangedNotification

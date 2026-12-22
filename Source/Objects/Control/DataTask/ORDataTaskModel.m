@@ -5,7 +5,7 @@
 //  Created by Mark Howe on Thu Mar 06 2003.
 //  Copyright (c) 2003 CENPA, University of Washington. All rights reserved.
 //-----------------------------------------------------------
-//This program was prepared for the Regents of the University of 
+//This program was prepared for the Regents of the University of
 //Washington at the Center for Experimental Nuclear Physics and 
 //Astrophysics (CENPA) sponsored in part by the United States 
 //Department of Energy (DOE) under Grant #DE-FG02-97ER41020. 
@@ -549,15 +549,18 @@ NSString* ORDataTaskModelTimerEnableChanged			= @"ORDataTaskModelTimerEnableChan
 	//wait for the processing thread to exit.
 	if(processThreadRunning)NSLog(@"Waiting for transfer thread to exit\n");
 	totalTime = 0;
+    BOOL warned = NO;
     while(processThreadRunning){
 		timeToStopProcessThread = YES;
 		[ORTimer delay:.1];
 		totalTime += .1;
-		if(totalTime > 4){
-			NSLogColor([NSColor redColor], @"Transfer Thread Failed to stop.....You should stop and restart ORCA!\n");
-			break;
-		}
-	}	
+        if(totalTime > 4 && !warned){ NSLogColor([NSColor redColor],@"Still flushing data to disk after 4s ...\n"); warned = YES; }
+        if(totalTime > 8) { NSLogColor([NSColor redColor],@"Transfer Thread Failed to stop after 8s .....You should stop and restart ORCA!\n"); break; }
+		//if(totalTime > 4){
+		//	NSLogColor([NSColor redColor], @"Transfer Thread Failed to stop.....You should stop and restart ORCA!\n");
+		//	break;
+		//}
+	}
 	
 	if(!processThreadRunning)NSLog(@"Transfer thread exited\n");
     //tell everyone it's over and done.

@@ -34,6 +34,7 @@
 #define kRestartOnLimit 1
 #define kMinDiskSpace   2 //GBytes
 #define kScaryDiskSpace 50 //GBytes
+#define kSizeLimitTriggerFraction 1.00   // request run restart at 100% of maxFileSize
 
 @interface ORDataFileModel :  ORDataChainObject <ORDataProcessing,ORAdcProcessing>
 {
@@ -47,6 +48,7 @@
         BOOL			ignoreMode;
         BOOL			processedRunStart;
         BOOL			processedCloseRun;
+        BOOL            runStopping;
 
         ORSmartFolder*	dataFolder;
         ORSmartFolder*  gzipFolder;
@@ -59,7 +61,10 @@
 		BOOL			limitSize;
 		float			maxFileSize;
 		int				fileSegment;
-		BOOL			fileLimitExceeded;
+		//BOOL			fileLimitExceeded;
+        uint64_t        bytesWritten;       // bytes written/buffered into this run's file
+        BOOL            limitRequestSent;   // restart already requested for this run
+        NSTimeInterval  limitRequestTime;
 		NSString*		filePrefix;
         NSString*		fileStaticSuffix;
 		BOOL			useFolderStructure;
@@ -152,7 +157,6 @@
 - (void) processData:(NSArray*)dataArray decoder:(ORDecoder*)aDecoder;
 - (void) runTaskStarted:(NSDictionary*)userInfo;
 - (void) runTaskStopped:(NSDictionary*)userInfo;
-
 - (id)   initWithCoder:(NSCoder*)decoder;
 - (void) encodeWithCoder:(NSCoder*)encoder;
 
